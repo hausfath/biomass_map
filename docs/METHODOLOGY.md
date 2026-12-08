@@ -298,7 +298,10 @@ Gulf Coast / Illinois basins despite world-class in-country storage).
 - WtE: MSW × biogenic fraction × ~1.0 tCO₂/t × efficiency
 - Injection/AD: (manure + biosolids, Mt odt) × 1.47 × efficiency
 
-Global summed CDR potential across recommended pathways ≈ **2.9 Gtpa**, within the thesis range.
+Global summed CDR potential across recommended pathways ≈ **2.7 Gtpa** (2,699 Mt CO₂/yr over the 84 country
+records in `recommendations.json`, 2026-12-08), within the thesis range. Each country contributes only its
+dominant feedstock group at the recommended pathway's efficiency, so manure and MSW are left out wherever
+residues dominate; the CDR potential atlas counts every stream and is larger for that reason.
 
 ### Per-region ranked options
 Each region also carries a full **best-to-worst ranking** of the pathways applicable to its
