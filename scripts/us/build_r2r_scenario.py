@@ -107,8 +107,8 @@ def main():
     tr_over = {k: t for k, t in scen_tr.items()
                if json.dumps(t, sort_keys=True) != json.dumps(base_tr.get(k), sort_keys=True)}
     changed = sum(1 for r in scen_recs if r["recommended"] != base_recs[r["id"]]["recommended"])
-    base_cdr = sum(r.get("cdr_potential_mtpa") or 0 for r in base_recs.values())
-    scen_cdr = sum(r.get("cdr_potential_mtpa") or 0 for r in scen_recs)
+    base_cdr = sum(r.get("cdr_potential_total_mtpa") or 0 for r in base_recs.values())   # all feedstocks
+    scen_cdr = sum(r.get("cdr_potential_total_mtpa") or 0 for r in scen_recs)
     meta = {"label": f"Roads to Removal thinning (≤${R2R_MAX_COST_USD:.0f}/short BDT)",
             "max_cost_usd_bdt": R2R_MAX_COST_USD, "added_mt_dry": round(added, 1),
             "counties_with_added_supply": n, "recommendation_changes": changed,

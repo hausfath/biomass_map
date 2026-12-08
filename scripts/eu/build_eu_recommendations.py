@@ -30,7 +30,7 @@ from engine_core import (
     pathway_debits, augment_payload_costs,
     PATHWAYS, ODT_TO_CO2, PROC_RADIUS_KM, AD_MIN_CAP_MTPA, NO_OPTION_RATIONALE,
     num, haversine_km, _point_in_geometry,
-    decide, kpi_score, cdr_potential_mtpa, build_ranked, build_ranked_none,
+    decide, kpi_score, cdr_potential_mtpa, feedstock_potentials, build_ranked, build_ranked_none,
     build_rationale, build_caveats_flags,
     storage_access_from_cost, apply_transport_cap, transport_band, transport_cost_for,
     permitted_storage_caveat, TRANSPORT_MAX_USD, TRANSPORT_KPI_PENALTY, PATHWAY_PAYLOAD,
@@ -347,6 +347,11 @@ def main():
             "fert_debit": deb["fert"] if not no_option else None,
             "cost_band": cost,
             "cdr_potential_mtpa": cdr,
+            # every feedstock stream at its own pathway, and their sum (2026-12-08)
+            "cdr_potential_total_mtpa": feedstock_potentials(
+                region, rec_key, eff_dom, access, has_retrofit, avail, tcost, strict_cap=True)[1],
+            "potential_by_feedstock": feedstock_potentials(
+                region, rec_key, eff_dom, access, has_retrofit, avail, tcost, strict_cap=True)[0],
             "no_option": no_option,
             "storage_access": access,
             "nearest_storage_km": nearest_km,

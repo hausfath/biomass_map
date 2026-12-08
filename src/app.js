@@ -243,8 +243,8 @@
       choroRenderer: "svg",
       lowSupplyAware: false,
       statFooter: recs => ({
-        value: (recs.reduce((s, r) => s + (r.superseded_by_subnational ? 0 : (r.cdr_potential_mtpa || 0)), 0) / 1000).toFixed(1),
-        label: "Gt CO₂/yr global CDR potential",
+        value: (recs.reduce((s, r) => s + (r.superseded_by_subnational ? 0 : totalPot(r)), 0) / 1000).toFixed(1),
+        label: "Gt CO₂/yr global CDR potential, all feedstocks",
       }),
       legendNote: {
         feedstock: "Quantile classes across all mapped regions. US/CA/IN/CN at state-province resolution.",
@@ -330,8 +330,8 @@
       choroRenderer: "svg",  // SVG handles the ~3,440 simplified regions fine and keeps
                              // clicks/hover consistent with the other scopes (no canvas quirks)
       lowSupplyAware: true,
-      statFooter: recs => ({ value: fmt(recs.reduce((s, r) => s + (r.cdr_potential_mtpa || 0), 0)),
-        label: "Mt CO₂/yr North America CDR potential" + (R2R_ON() ? " — R2R thinning scenario" : "") }),
+      statFooter: recs => ({ value: fmt(recs.reduce((s, r) => s + totalPot(r), 0)),
+        label: "Mt CO₂/yr North America CDR potential, all feedstocks" + (R2R_ON() ? " — R2R thinning scenario" : "") }),
       legendNote: {
         feedstock: "Quantile classes across all US counties + Canadian census divisions.",
         recommendation: "Best use per Frontier's KPI ranking, computed per county / census division (storage distance + feedstock density). Click a region for rationale.",
@@ -427,8 +427,8 @@
       attribution: "Regions: Eurostat GISCO · Biomass: JRC ENSPRESO · Storage: CO2StoP · see Methodology",
       choroRenderer: "svg",
       lowSupplyAware: true,
-      statFooter: recs => ({ value: fmt(recs.reduce((s, r) => s + (r.cdr_potential_mtpa || 0), 0)),
-        label: "Mt CO₂/yr EU NUTS-2 CDR potential" }),
+      statFooter: recs => ({ value: fmt(recs.reduce((s, r) => s + totalPot(r), 0)),
+        label: "Mt CO₂/yr EU NUTS-2 CDR potential, all feedstocks" }),
       legendNote: {
         feedstock: "Quantile classes across all NUTS-2 regions.",
         recommendation: "Best use per Frontier's KPI ranking, computed per NUTS-2 region (storage distance + feedstock density). Click a region for rationale.",
@@ -840,15 +840,59 @@
       else if (feed) html += sc.feedSection(feed);
     }
     html += transportSummaryHTML(sc, id);
+    if (rec) html += potentialBarChart(rec);
     dom.detailBody.innerHTML = html;
     dom.detail.classList.remove("hidden");
     redrawRoute();
   }
 
+  // Region total: every feedstock stream at its own pathway (engine_core.feedstock_potentials).
+  // Older bundles without the field fall back to the recommended pathway's potential.
+  function totalPot(r) {
+    return r.cdr_potential_total_mtpa != null ? r.cdr_potential_total_mtpa : (r.cdr_potential_mtpa || 0);
+  }
+
+  const FS_META = {
+    ag: ["Agricultural residues", "#6fbf73"], forestry: ["Forestry residues", "#2f8f57"],
+    msw: ["MSW (residual, biogenic)", "#c0556b"], manure: ["Animal manure (managed)", "#b07d3a"],
+    wwtp: ["Human / WWTP", "#9b59d0"],
+  };
+
+  // Bottom-of-sidebar chart: the region's total CDR potential split by feedstock, each bar labelled
+  // with the pathway that stream is credited at.
+  function potentialBarChart(rec) {
+    // streams that round to 0.000 are dropped; a stream with no reachable pathway is kept (it says why)
+    const rows = (rec.potential_by_feedstock || []).filter(x => x.mtpa >= 0.0005 || !x.pathway)
+      .sort((a, b) => b.mtpa - a.mtpa);
+    if (!rows.length) return "";
+    const total = totalPot(rec), max = rows[0].mtpa;
+    if (!(total > 0)) return "";
+    const f = fmt;
+    let html = `<div class="chart-card pot-card">
+      <div class="chart-title">Total CDR potential by feedstock</div>
+      <div class="chart-sub">Every waste stream at its own best-fit pathway · Mt CO₂/yr removed</div>`;
+    rows.forEach(x => {
+      const m = FS_META[x.fs] || [x.fs, "#888"];
+      const pm = x.pathway ? (PATH_META[x.pathway] || {}).label || x.pathway : "no reachable pathway";
+      const pct = x.mtpa > 0 ? Math.max(2, (x.mtpa / max) * 100) : 0;
+      html += `<div class="bar-row"><div class="bar-label">${m[0]}</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${m[1]}"></div></div>
+        <div class="bar-val">${f(x.mtpa)}</div>
+        <div class="bar-note">${pm}${x.pathway ? " · " + Math.round(x.eff * 100) + "% of stream carbon" : ""}</div></div>`;
+    });
+    html += `<div class="chart-total">Total, all feedstocks: <b>${f(total)} Mt CO₂/yr</b></div>`;
+    let note = "MSW is credited as residual (non-recycled) waste to waste-to-energy with capture, new or retrofit.";
+    if (rec.no_option) note = "No pathway is recommended here today; the total is technical potential if capture plants were built. " + note;
+    else if (rec.recommended === "lfg_ccs" || rec.recommended === "lfg_rng_ccs")
+      note = "The recommended landfill-gas retrofit reaches only the gas its landfill collects; the MSW bar is the whole residual stream. " + note;
+    html += `<div class="chart-sub" style="margin:8px 0 0">${note}</div></div>`;
+    return html;
+  }
+
   function feedstockBarChart(feed) {
     const items = [
       ["Agricultural residues", (feed.ag || 0) * 1.47, "#6fbf73"],
-      ["Forestry residues", (feed.forestry || 0) * 1.47, "#2f8f57"],
+      ["Forestry residues", (feed.forestry || 0) * (44 / 12 * 0.5), "#2f8f57"],   // wood ~50% C
       ["MSW (biogenic)", (feed.msw || 0) * (feed.biofrac || 0.5) * 1.0, "#c0556b"],
       ["Animal manure", (feed.manure || 0) * 1.47, "#b07d3a"],
       ["Human / WWTP", (feed.wwtp || 0) * 1.47, "#9b59d0"],
@@ -907,7 +951,7 @@
     if (rec.low_supply) html += `<div class="caveat lowsup">Negligible recoverable biomass — recommendation indicative only.</div>`;
     html += `<div class="rec-meta">
         <div><div class="k">CDR efficiency</div><div class="v">${eff}</div></div>
-        <div><div class="k">CDR potential</div><div class="v">${cdr}</div></div>
+        <div><div class="k">CDR potential (this pathway)</div><div class="v">${cdr}</div></div>
         <div><div class="k">Pathway cost</div><div class="v" style="font-size:12px">${rec.cost_band || "—"}</div></div>
         <div><div class="k">Storage transport</div><div class="v" style="font-size:12px">${storageCost}</div></div>
         <div><div class="k">Storage access</div><div class="v" style="font-size:12px">${storage}</div></div>

@@ -294,14 +294,52 @@ Gulf Coast / Illinois basins despite world-class in-country storage).
 `60·efficiency + 25·(energy co-product) + 15·(co-benefit) − 10·(needs storage but poor access)`.
 
 ### CDR potential
-- Dry pathways: (ag + forestry residues, Mt odt) × 1.47 tCO₂/odt × efficiency
-- WtE: MSW × biogenic fraction × ~1.0 tCO₂/t × efficiency
-- Injection/AD: (manure + biosolids, Mt odt) × 1.47 × efficiency
+Two numbers per region (2026-12-08):
 
-Global summed CDR potential across recommended pathways ≈ **2.7 Gtpa** (2,699 Mt CO₂/yr over the 84 country
-records in `recommendations.json`, 2026-12-08), within the thesis range. Each country contributes only its
-dominant feedstock group at the recommended pathway's efficiency, so manure and MSW are left out wherever
-residues dominate; the CDR potential atlas counts every stream and is larger for that reason.
+- **Recommended-pathway potential** (`cdr_potential_mtpa`): the dominant feedstock group at the
+  recommended pathway's efficiency. This is the figure on the recommendation card.
+- **Total, all feedstocks** (`cdr_potential_total_mtpa`, with the split in `potential_by_feedstock`):
+  every stream at the pathway the decision tree picks for it. This is the headline statistic and the
+  bar chart at the bottom of the region panel. `engine_core.feedstock_potentials` builds it:
+  - The group the recommendation was made on keeps the recommended pathway.
+  - The other groups (crop + forestry residues, manure + biosolids) are decided afresh on their own
+    feedstock with the same rules and the same transport cap. A wet stream with no reachable store
+    gets no credit (10 EU regions).
+  - MSW is always credited as residual waste to WtE + CCS, new or retrofit, including where the
+    recommendation is a landfill-gas retrofit or "no viable pathway". This is technical potential,
+    not a claim that a plant exists.
+
+Stream carbon (`engine_core.stream_co2`), aligned with the CDR potential atlas:
+
+| Stream | Deliverable biogenic CO₂ |
+|---|---|
+| Crop residues, biosolids | Mt odt × 1.47 tCO₂/odt |
+| Forestry residues | Mt odt × 1.833 tCO₂/odt (wood ~50% C; was 1.47) |
+| Manure | Mt odt × managed share × 1.47. Whole-herd records are scaled to the FAOSTAT managed share (treated N / excreted N, 2021-23 mean; e.g. USA 0.46, CHN 0.46, IND 0.21, BRA 0.15, DEU 0.79). Confined-only records (USA and MEX country records) keep 1 |
+| MSW | total × (1 − recycled/composted) × biogenic fraction × 0.96 tCO₂/t (high-income) or 0.75 (other). Sub-national records take their country's recycling share. US state and county MSW is rescaled ×0.662 to the EPA 265 Mt national total |
+
+WtE + CCS is credited at 0.85 of that biogenic carbon. The 0.55 shown as its CDR efficiency is the
+biogenic share of captured flue CO₂; applying it to an already-biogenic stream counted that share
+twice (about 35% low) and is no longer done. The country factors live in
+`data/processed/potential_factors.json` (`scripts/build_potential_factors.py`).
+
+These factors apply to the potential math only. The dominant feedstock, the decision tree and the
+secondary-feedstock thresholds still use the raw records, so no recommendation or runner-up changed
+in any scope (checked record by record against the previous build).
+
+Totals, Mt CO₂/yr (recommended pathway only → all feedstocks): global **3,093 → 4,329**
+(crop residues 2,129, forestry 1,013, manure 587, MSW 563, biosolids 36);
+US counties 350 → 509; EU NUTS-2 256 → 377; Canadian census divisions 48 → 66. Before this
+change the global headline was 2,943. The global figure uses state/province records in place of the
+US, Canada, India and China country rollups. Scopes do not reconcile exactly: the US sums to 578 from
+state records and 509 from counties, because storage access and pathway choice differ by resolution.
+
+What is still different from the CDR potential atlas (5,114 Mt before its 5% supply-chain loss): the
+atlas adds capture at existing facilities (kraft pulp liquor, sugar mills, ethanol fermentation,
+existing bioenergy plants; 778 Mt) and nets the feedstock those facilities already use out of the
+residue streams (302 Mt); it uses a flat 0.80 for the feedstock total; and it reads US counties and
+EU NUTS-2 records where this scope uses states and countries. Its WtE line (563 Mt) matches the MSW
+total here.
 
 ### Per-region ranked options
 Each region also carries a full **best-to-worst ranking** of the pathways applicable to its
@@ -404,7 +442,7 @@ much they could change a recommendation if revisited — the top ones are the mo
    keep that source's own removal assumption, so the effective cap is not perfectly uniform.)
 6. **MSW biogenic fractions** (US ≈ 0.61, EU ≈ 0.50, ~0.55–0.70 LMIC) applied uniformly within a
    region. Real biogenic share varies by waste stream and season.
-7. **CO₂ yield factor ~1.47 tCO₂/odt** applied to all dry biomass, and ~1.0 tCO₂/t to MSW. A
+7. **CO₂ yield factor ~1.47 tCO₂/odt** applied to crop residues, manure and biosolids (1.833 for wood; MSW 0.96 / 0.75 tCO₂ per t biogenic, see CDR potential). A
    carbon-content midpoint; herbaceous vs. woody and ash content shift it.
 8. **Forestry county/region placement.** US within-state forestry is now allocated by **USFS FIA**
    county data (0.7 harvest-removals + 0.3 standing-biomass share — item 2, phase 1), replacing the
@@ -969,7 +1007,9 @@ biomethane potential* — built by `scripts/build_ad_maturity.py` → `data/proc
 
 | Constant | Value | Role |
 |---|---|---|
-| `ODT_TO_CO2` | 1.47 tCO₂/odt | Dry-biomass → CO₂ yield |
+| `ODT_TO_CO2` | 1.47 tCO₂/odt | Crop residue, manure, biosolids → CO₂ yield |
+| `FOREST_TCO2_PER_ODT` | 1.833 tCO₂/odt | Forestry residues (potential math only) |
+| `WTE_BIOGENIC_CAPTURE` | 0.85 | WtE + CCS capture on biogenic carbon (potential math only) |
 | `PROC_RADIUS_KM` | pulp&paper 150 / WtE 50 / AD 15 km | Retrofit-gate procurement radii |
 | `AD_MIN_CAP_MTPA` | 0.01 Mt CO₂/yr | Cumulative AD capacity to enable `ad_ccs` (all biogas carbon) or `ad_rng_ccs` (upgrading-vent CO₂) |
 | `AD_MATURITY_THRESHOLD` | 0.15 | `ad_maturity` score at/above which AD+CCS leads over injection for wet manure |

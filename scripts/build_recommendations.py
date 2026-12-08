@@ -30,7 +30,7 @@ from engine_core import (
     _point_in_geometry,
     decide,
     kpi_score,
-    cdr_potential_mtpa,
+    cdr_potential_mtpa, feedstock_potentials,
     build_ranked,
     build_ranked_none,
     build_rationale,
@@ -340,6 +340,11 @@ def build():
             "fert_debit": deb["fert"] if not no_option else None,
             "cost_band": cost,
             "cdr_potential_mtpa": cdr,
+            # every feedstock stream at its own pathway, and their sum (2026-12-08)
+            "cdr_potential_total_mtpa": feedstock_potentials(
+                region, rec_key, eff_dom, storage_access, has_retrofit, avail, None, strict_cap=False)[1],
+            "potential_by_feedstock": feedstock_potentials(
+                region, rec_key, eff_dom, storage_access, has_retrofit, avail, None, strict_cap=False)[0],
             "storage_access": storage_access,
             "nearest_storage_km": nearest_km,
             "has_retrofit": has_retrofit,

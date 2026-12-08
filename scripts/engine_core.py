@@ -735,6 +735,70 @@ def _point_in_geometry(x, y, geom):
 # --------------------------------------------------------------------------
 # Decision tree (first match wins)
 # --------------------------------------------------------------------------
+# ---- Stream carbon for CDR potential (2026-12-08; aligned with the CDR potential atlas) -------------
+# These factors set how much biogenic CO2 each feedstock stream can deliver. They are used ONLY by
+# the potential math (cdr_potential_mtpa, feedstock_potentials). The decision tree, dominant
+# feedstock and secondary-feedstock thresholds still use feedstock_groups() on the raw records, so
+# recommendations do not move.
+FOREST_TCO2_PER_ODT = 0.5 * 44.0 / 12.0   # 1.833: woody residues ~50% C dry (to_do item 13)
+WTE_BIOGENIC_CAPTURE = 0.85               # capture on the biogenic-carbon basis. PATHWAYS["wte_ccs"]
+#   cdr_efficiency (0.55) is the biogenic share of captured flue CO2 and stays the KPI/display value;
+#   applying it to the already-biogenic MSW stream double-applied the biogenic share (~35% low).
+MSW_C_HIGH_INCOME = 0.96   # tCO2 per wet t of biogenic MSW, residual high-income mix (IPCC 2006 V5 Ch2 T2.4)
+MSW_C_OTHER = 0.75         # food-dominated mix
+MSW_HIC = set("ARE AUS AUT BEL CAN CHE CHL CYP CZE DEU DNK ESP EST FIN FRA GBR GRC HRV HUN IRL ISR ITA JPN "
+              "KOR LTU LUX LVA MLT NLD NOR NZL POL PRT ROU RUS SAU SVK SVN SWE URY USA".split())
+_POT_FACTORS = None
+
+
+def _pot_factors():
+    """data/processed/potential_factors.json (scripts/build_potential_factors.py)."""
+    global _POT_FACTORS
+    if _POT_FACTORS is None:
+        with open(os.path.join(_DATA_DIR, "potential_factors.json")) as f:
+            _POT_FACTORS = json.load(f)
+    return _POT_FACTORS
+
+
+def manure_managed_share(region):
+    """Share of a record's manure that is managed (collectable). Whole-herd excretion records are
+    scaled to the FAOSTAT managed share; confined/managed-only records (the USA and MEX country
+    records) keep 1. US state and county records are whole-herd (Census of Agriculture inventory)."""
+    pf = _pot_factors()
+    iso = region_country(region)
+    if iso == "USA" and region.get("level") != "country":
+        return pf["manure_share_us_subnational"]
+    return pf["manure_share"].get(iso, 1.0)
+
+
+def msw_residual_biogenic_co2(region):
+    """Biogenic CO2 (Mt/yr) in residual MSW: total x (1 - recycled/composted) x biogenic fraction x
+    carbon factor. Sub-national records without treatment shares take their country's; US state and
+    county MSW is rescaled to the EPA national total."""
+    pf = _pot_factors()
+    iso = region_country(region)
+    msw = num(region.get("msw_total_mt"))
+    if iso == "USA" and region.get("level") != "country":
+        msw *= pf["us_subnational_msw_scale"]
+    rc = (region.get("msw_treatment") or {}).get("recycle_compost_pct")
+    if rc is None:
+        rc = pf["msw_recycle_pct"].get(iso, 0.0)
+    cf = MSW_C_HIGH_INCOME if iso in MSW_HIC else MSW_C_OTHER
+    return msw * (1.0 - float(rc) / 100.0) * num(region.get("msw_biogenic_frac"), default=0.5) * cf
+
+
+def stream_co2(region):
+    """Deliverable biogenic CO2 (Mt/yr) per feedstock stream, before pathway efficiency."""
+    return {"ag": num(region.get("ag_residues_odt_mt")) * ODT_TO_CO2,
+            "forestry": num(region.get("forestry_residues_odt_mt")) * FOREST_TCO2_PER_ODT,
+            "manure": num(region.get("animal_manure_odt_mt")) * manure_managed_share(region) * ODT_TO_CO2,
+            "wwtp": num(region.get("human_wwtp_odt_mt")) * ODT_TO_CO2,
+            "msw": msw_residual_biogenic_co2(region)}
+
+
+STREAM_GROUP = {"ag": "dry", "forestry": "dry", "manure": "wet", "wwtp": "wet", "msw": "msw"}
+
+
 # A non-MSW feedstock counts as "significant" (worth re-routing an MSW region to) if its CDR-
 # relevant CO2 potential is at least this fraction of the region's biogenic-MSW potential, OR
 # clears an absolute floor. The absolute floor matters for big cities: e.g. Los Angeles' MSW
@@ -1010,12 +1074,6 @@ def cdr_potential_mtpa(region, pathway_key, digits=None):
     landfill pathways) — ranked-list entries use 3 so small secondary streams don't show as 0."""
     eff = net_efficiency(pathway_key, region)
     rnd = (lambda v, d: round(v, d if digits is None else digits))
-    ag = num(region.get("ag_residues_odt_mt"))
-    forestry = num(region.get("forestry_residues_odt_mt"))
-    manure = num(region.get("animal_manure_odt_mt"))
-    wwtp = num(region.get("human_wwtp_odt_mt"))
-    msw = num(region.get("msw_total_mt"))
-    biofrac = num(region.get("msw_biogenic_frac"), default=0.5)
     dom = region.get("dominant_feedstock")
 
     # Landfill-gas pathways draw on the ANCHOR LANDFILL's collected-gas biogenic CO2 (full-
@@ -1026,19 +1084,70 @@ def cdr_potential_mtpa(region, pathway_key, digits=None):
 
     # Feedstock basis is set by the region's dominant feedstock, not the pathway:
     # injection now serves dry crop residues too, so it must draw on ag+forestry there
-    # (not manure). WtE always operates on the biogenic MSW stream.
-    if pathway_key == "wte_ccs" or dom == "msw":
-        return rnd(msw * biofrac * 1.0 * eff, 1)
+    # (not manure). WtE always operates on the biogenic MSW stream. Stream carbon comes from
+    # stream_co2(): wood at 1.833 tCO2/odt, manure at its managed share, residual MSW only.
+    co2 = stream_co2(region)
+    if pathway_key == "wte_ccs":
+        return rnd(co2["msw"] * WTE_BIOGENIC_CAPTURE, 1)
+    if dom == "msw":
+        return rnd(co2["msw"] * eff, 1)
 
     if dom == "manure_wet":
-        return rnd((manure + wwtp) * ODT_TO_CO2 * eff, 1)
+        return rnd((co2["manure"] + co2["wwtp"]) * eff, 1)
 
     # dry biomass regions (ag / forestry / mixed) -> ag+forestry residues
-    return rnd((ag + forestry) * ODT_TO_CO2 * eff, 1)
+    return rnd((co2["ag"] + co2["forestry"]) * eff, 1)
 
 
-# --------------------------------------------------------------------------
-# Ranked best->worst CDR options per region (with region-specific pros/cons)
+def feedstock_potentials(region, rec_key, eff_dom, storage_access, has_retrofit, avail=None,
+                         tcost=None, strict_cap=False, digits=3):
+    """CDR potential of EVERY feedstock stream, each at the pathway the decision tree picks for it
+    (2026-12-08). Returns (rows, total): rows = [{"fs", "pathway", "eff", "mtpa"}] for ag, forestry,
+    manure, wwtp and msw with a non-zero stream; total = their sum.
+
+    - The group the headline recommendation was made on (eff_dom) keeps the recommended pathway, so
+      its rows sum to the record's cdr_potential_mtpa (landfill-gas recommendations excepted, below).
+    - The other groups are decided afresh with _decide_for on their own feedstock and passed through
+      the same transport cap; a wet stream with no reachable store gets no pathway and no credit.
+    - MSW is always credited as residual MSW to WtE + CCS (new or retrofit), as in the CDR potential
+      atlas: a landfill-gas retrofit only reaches the gas its landfill collects, so it cannot stand
+      for the region's whole MSW stream. This holds in 'no viable pathway' regions too.
+    `strict_cap` mirrors how the scope calls apply_transport_cap (EU passes avail)."""
+    av = _avail(avail)
+    co2 = stream_co2(region)
+    base = _base_dom(region)
+    main_group = feedstock_group(eff_dom) if rec_key and rec_key != "none" else None
+    picks = {}
+    for g in ("dry", "wet"):
+        if g == main_group:
+            picks[g] = (rec_key, dict(region, dominant_feedstock=eff_dom))
+            continue
+        d = _dom_for_group(g, region)
+        sreg = dict(region, dominant_feedstock=d)
+        p, runner = _decide_for(sreg, storage_access, has_retrofit, av, d)
+        if tcost:
+            p, runner, _ = apply_transport_cap(p, runner, d, sreg, tcost_for_dom(tcost, base, d),
+                                               avail if strict_cap else None)
+        picks[g] = (p, sreg)
+    rows, total = [], 0.0
+    for fs in ("ag", "forestry", "manure", "wwtp", "msw"):
+        c = co2[fs]
+        if c <= 0:
+            continue
+        if fs == "msw":
+            p, eff = "wte_ccs", WTE_BIOGENIC_CAPTURE
+        else:
+            p, sreg = picks[STREAM_GROUP[fs]]
+            if p == "none":
+                rows.append({"fs": fs, "pathway": None, "eff": 0.0, "mtpa": 0.0})
+                continue
+            eff = net_efficiency(p, sreg)
+        v = c * eff
+        total += v
+        rows.append({"fs": fs, "pathway": p, "eff": round(eff, 3), "mtpa": round(v, digits)})
+    return rows, round(total, digits)
+
+
 # --------------------------------------------------------------------------
 def applicable_pathways(dom, avail=None):
     """Pathways that physically suit the region's dominant feedstock. Retrofit-only pathways
